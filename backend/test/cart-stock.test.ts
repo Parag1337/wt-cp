@@ -8,6 +8,7 @@ let baseUrl = "";
 let adminCookie = "";
 let customerCookie = "";
 let customerId = 0;
+let adminId = 0;
 let stockedProductId = 0;
 let emptyProductId = 0;
 let unavailableProductId = 0;
@@ -65,6 +66,7 @@ test.before(async () => {
     },
   });
   customerId = customer.id;
+  adminId = admin.id;
 
   adminCookie = (await api("/api/auth/login", { method: "POST", body: { email: admin.email, password } })).setCookie ?? "";
   customerCookie = (await api("/api/auth/login", { method: "POST", body: { email: customer.email, password } })).setCookie ?? "";
@@ -92,7 +94,9 @@ test.before(async () => {
 test.after(async () => {
   await prisma.order.deleteMany({ where: { customerId } });
   await prisma.product.deleteMany({ where: { id: { in: [stockedProductId, emptyProductId, unavailableProductId] } } });
-  await prisma.customer.deleteMany({ where: { id: customerId } });
+  // Delete the fixture admin too — leaving ADMIN rows behind on every run
+  // accumulates privileged accounts in the development database.
+  await prisma.customer.deleteMany({ where: { id: { in: [customerId, adminId] } } });
   if (server) await new Promise<void>((resolve) => server!.close(() => resolve()));
   await prisma.$disconnect();
 });

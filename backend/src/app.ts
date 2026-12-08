@@ -13,6 +13,7 @@ import cartRouter from "./routes/cart.routes.js";
 import addressRouter from "./routes/address.routes.js";
 import orderRouter from "./routes/order.routes.js";
 import adminRouter from "./routes/admin.routes.js";
+import adminAuthRouter from "./routes/admin.auth.routes.js";
 import paymentRouter from "./routes/payment.routes.js";
 
 export const app = express();
@@ -50,6 +51,10 @@ app.use("/api/cart", cartRouter);
 app.use("/api/addresses", addressRouter);
 app.use("/api/orders", orderRouter);
 
+// Admin credential endpoints must be mounted BEFORE adminRouter: that router
+// applies `authenticate` + `requireAdmin` to every path under /api/admin, so a
+// login request reaching it would always be rejected with 401.
+app.use("/api/admin/auth", adminAuthRouter);
 app.use("/api/admin", adminRouter);
 
 app.use(notFound);

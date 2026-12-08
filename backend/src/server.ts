@@ -23,6 +23,14 @@ const server = app.listen(env.port, "0.0.0.0", () => {
       "[razorpay] Webhook processing is NOT configured: RAZORPAY_WEBHOOK_SECRET is missing. Webhook endpoint returns 503."
     );
   }
+
+  if (env.nodeEnv === "production" && !process.env.UPLOAD_DIR?.trim()) {
+    console.warn(
+      `[uploads] UPLOAD_DIR is not set; product images will be written to ${env.storage.staticRoot} inside the deployment directory and be lost on redeploy. Point UPLOAD_DIR at a persistent disk (e.g. /var/data/uploads).`
+    );
+  } else {
+    console.log(`[uploads] serving product images from ${env.storage.staticRoot} at /uploads`);
+  }
 });
 
 /**

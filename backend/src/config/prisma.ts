@@ -4,15 +4,26 @@ import { PrismaClient } from "../generated/client/client.js";
 import { PrismaMariaDb } from "@prisma/adapter-mariadb";
 import { env } from "./env.js";
 
+/**
+ * Resolves the CA certificate used to verify the database server.
+ * Certificate verification is never disabled: if TLS is required and no CA can
+ * be found, startup fails loudly instead of silently connecting unverified.
+ */
 function resolveTlsCa(): string {
-  const configured = process.env.DB_SSL_CA_PATH?.trim();
+  const configured = env.database.sslCaPath;
   const candidates = new Set<string>();
 
   if (configured) {
-    candidates.add(path.isAbsolute(configured) ? configured : path.resolve(process.cwd(), configured));
+    candidates.add(
+      path.isAbsolute(configured) ? configured : path.resolve(process.cwd(), configured)
+    );
   }
 
+  // cwd is backend/ when the API is started from its own directory (local dev
+  // and Render's backend service).
   candidates.add(path.resolve(process.cwd(), "aiven-ca.pem"));
+  // cwd is the repository root (e.g. `npm --prefix backend start`).
+  candidates.add(path.resolve(process.cwd(), "backend", "aiven-ca.pem"));
 
   for (const candidate of candidates) {
     if (fs.existsSync(candidate)) {
@@ -21,9 +32,15 @@ function resolveTlsCa(): string {
   }
 
   throw new Error(
-    `No database CA certificate found. Checked: ${Array.from(candidates).join(", ")}. Set DB_SSL_CA_PATH to a valid file path or add aiven-ca.pem to the backend directory.`
+    `Database TLS is enabled but no CA certificate was found. Checked: ${Array.from(
+      candidates
+    ).join(", ")}. Set DB_SSL_CA_PATH to a valid file path or add aiven-ca.pem to the backend directory.`
   );
 }
+
+const ssl = env.database.ssl
+  ? { ca: fs.readFileSync(resolveTlsCa(), "utf8"), rejectUnauthorized: true }
+  : undefined;
 
 const adapter = new PrismaMariaDb(
   {
@@ -33,19 +50,9 @@ const adapter = new PrismaMariaDb(
     password: env.database.password,
     database: env.database.name,
     connectionLimit: 5,
-    // Aiven requires TLS with its project CA. Keep certificate verification
-    // enabled (never disable it to work around connection errors). Local dev
-    // MySQL stays on plain TCP.
-    ssl: (() => {
-      const useTls =
-        env.nodeEnv === "production" ||
-        !["localhost", "127.0.0.1"].includes(env.database.host);
-      if (!useTls) return undefined;
-
-      const caPath = resolveTlsCa();
-      const ca = fs.readFileSync(caPath, "utf8");
-      return { ca, rejectUnauthorized: true };
-    })(),
+    // Aiven (and any managed MySQL) requires TLS with its project CA.
+    // Local development against localhost stays on plain TCP.
+    ssl,
   },
   {
     useTextProtocol: true,

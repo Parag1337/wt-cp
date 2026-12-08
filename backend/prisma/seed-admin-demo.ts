@@ -16,6 +16,14 @@ const ADMIN_EMAIL = process.env.DEMO_ADMIN_EMAIL ?? "owner@jayharikrushi.test";
 const ADMIN_PASSWORD = process.env.DEMO_ADMIN_PASSWORD ?? "OwnerDemo#2026";
 
 async function main() {
+  // Safety rail: this script creates a known-password admin plus fake orders.
+  // It must never run against a production deployment.
+  if (process.env.NODE_ENV === "production") {
+    throw new Error(
+      "seed-admin-demo.ts creates demo accounts and must not run with NODE_ENV=production."
+    );
+  }
+
   const passwordHash = await bcrypt.hash(ADMIN_PASSWORD, 10);
 
   const admin = await prisma.customer.upsert({
@@ -172,7 +180,7 @@ async function main() {
     console.log(`inquiries: ${existingInquiries} demo inquiries already present, skipping`);
   }
 
-  console.log(`\nSign in at /admin/login with ${ADMIN_EMAIL} / ${ADMIN_PASSWORD}`);
+  console.log(`\nDemo admin ready: ${ADMIN_EMAIL} (password from DEMO_ADMIN_PASSWORD, not printed).`);
 }
 
 main()

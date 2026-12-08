@@ -151,6 +151,9 @@ after(async () => {
   else process.env.RAZORPAY_KEY_SECRET = originalKeySecret;
 
   await prisma.order.deleteMany({ where: { customerId } });
+  // The fixture customer (webhook_agent_<suffix>) has no other rows left after
+  // its orders are gone; leaving it behind accumulated accounts every run.
+  await prisma.customer.deleteMany({ where: { id: customerId } });
   await prisma.webhookEvent.deleteMany({});
   const httpServer = server;
   if (httpServer) {

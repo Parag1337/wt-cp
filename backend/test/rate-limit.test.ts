@@ -51,7 +51,12 @@ test.before(async () => {
 });
 
 test.after(async () => {
-  await prisma.customer.deleteMany({ where: { email: { startsWith: "ratelimit-" } } });
+  // Fixtures use both separators: the seeded account/cart probes use
+  // `ratelimit_<suffix>` while the burst/inquiry payloads use `ratelimit-...`.
+  // Matching only the hyphenated prefix leaked the seeded account every run.
+  await prisma.customer.deleteMany({
+    where: { OR: [{ email: { startsWith: "ratelimit_" } }, { email: { startsWith: "ratelimit-" } }] },
+  });
   await prisma.inquiry.deleteMany({ where: { email: { startsWith: "ratelimit-inquiry-" } } });
   if (server) await new Promise<void>((resolve) => server!.close(() => resolve()));
   await prisma.$disconnect();

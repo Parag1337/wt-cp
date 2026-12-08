@@ -10,6 +10,20 @@ export const categorySchema = z.enum([
 export const searchParamsSchema = z.object({
   q: z.string().optional(),
   category: categorySchema.optional(),
+  // Public catalog pagination. Defaults keep older clients (which send neither
+  // parameter) working: they receive the first page plus the new metadata.
+  page: z.coerce
+    .number()
+    .int("Page must be a whole number.")
+    .min(1, "Page must be 1 or greater.")
+    .max(10_000, "Page is too large.")
+    .default(1),
+  pageSize: z.coerce
+    .number()
+    .int("Page size must be a whole number.")
+    .min(1, "Page size must be at least 1.")
+    .max(100, "Page size cannot exceed 100.")
+    .default(24),
 });
 
 export type SearchParams = z.infer<typeof searchParamsSchema>;

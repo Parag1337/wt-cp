@@ -27,7 +27,7 @@ const upload = multer({
     destination: (_req, _file, cb) => cb(null, UPLOAD_DIR),
     filename: (_req, file, cb) => cb(null, `${randomUUID()}${EXTENSIONS[file.mimetype] ?? ".bin"}`),
   }),
-  limits: { fileSize: 5 * 1024 * 1024, files: 1 },
+  limits: { fileSize: env.storage.maxFileSizeBytes, files: 1 },
   fileFilter: (_req, file, cb) => {
     if (EXTENSIONS[file.mimetype]) {
       cb(null, true);

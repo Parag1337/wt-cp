@@ -31,11 +31,16 @@ function toPublicProduct(product: Pick<Product, "id" | "name" | "category" | "de
 export async function listProducts(params: SearchParams): Promise<{
   products: PublicProduct[];
   total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
   categories: string[];
 }> {
   const parsed = searchParamsSchema.safeParse(params);
   const search = parsed.data?.q ?? undefined;
   const category = parsed.data?.category;
+  const page = parsed.data?.page ?? 1;
+  const pageSize = parsed.data?.pageSize ?? 24;
 
   // Archived products stay in the database (order history references them) but are
   // never listed in the storefront.
@@ -53,7 +58,9 @@ export async function listProducts(params: SearchParams): Promise<{
   const [products, total, categories] = await Promise.all([
     prisma.product.findMany({
       where,
-      orderBy: [{ category: "asc" }, { name: "asc" }],
+      // `id` is the tiebreaker so rows with identical category+name (possible
+      // for imports) can't shift between pages as the catalog changes.
+      orderBy: [{ category: "asc" }, { name: "asc" }, { id: "asc" }],
     select: {
       id: true,
       name: true,
@@ -65,8 +72,8 @@ export async function listProducts(params: SearchParams): Promise<{
       stockQuantity: true,
       lowStockThreshold: true,
     },
-      skip: 0,
-      take: 100,
+      skip: (page - 1) * pageSize,
+      take: pageSize,
     }),
     prisma.product.count({ where }),
     prisma.product.findMany({
@@ -79,6 +86,11 @@ export async function listProducts(params: SearchParams): Promise<{
   return {
     products: products.map(toPublicProduct),
     total,
+    page,
+    pageSize,
+    // A page past the end still reports a valid page count (>= 1) with an
+    // empty product list, so clients never render "Page 7 of 0".
+    totalPages: Math.max(1, Math.ceil(total / pageSize)),
     categories: categories.map((c) => c.category),
   };
 }

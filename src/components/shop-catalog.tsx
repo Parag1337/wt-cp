@@ -9,7 +9,10 @@ import { ShopProductCard } from "./shop-product-card";
 import { ProductGrid } from "./product-grid";
 import { EmptyState } from "./ui/empty-state";
 import { ErrorState } from "./ui/error-state";
+import { Pagination } from "./ui/pagination";
 import { ProductGridSkeleton } from "./ui/skeleton";
+
+const PAGE_SIZE = 24;
 
 export function ShopCatalog() {
   const searchParams = useSearchParams();
@@ -21,6 +24,14 @@ export function ShopCatalog() {
   const [query, setQuery] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
   const [reloadKey, setReloadKey] = useState(0);
+  const [totalPages, setTotalPages] = useState(1);
+
+  // The page is stored together with the filter it belongs to, so changing the
+  // search or category automatically falls back to page 1 during render — no
+  // effect-driven state reset (and no stale page number) needed.
+  const filterKey = `${debouncedQuery}\u0000${categoryFilter}`;
+  const [pagination, setPagination] = useState({ key: filterKey, page: 1 });
+  const page = pagination.key === filterKey ? pagination.page : 1;
 
   useEffect(() => {
     const timer = setTimeout(() => setDebouncedQuery(query), 300);
@@ -32,10 +43,11 @@ export function ShopCatalog() {
     setLoading(true);
     setError(null);
     productApi
-      .list({ q: debouncedQuery, category: categoryFilter })
+      .list({ q: debouncedQuery, category: categoryFilter, page, pageSize: PAGE_SIZE })
       .then((data) => {
         if (!active) return;
         setProducts(data.products);
+        setTotalPages(data.totalPages);
       })
       .catch(() => {
         if (active) setError("We couldn't load the products right now.");
@@ -46,7 +58,14 @@ export function ShopCatalog() {
     return () => {
       active = false;
     };
-  }, [debouncedQuery, categoryFilter, reloadKey]);
+  }, [debouncedQuery, categoryFilter, page, reloadKey]);
+
+  function changePage(nextPage: number) {
+    setPagination({ key: filterKey, page: nextPage });
+    if (typeof window !== "undefined") {
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+  }
 
   function selectCategory(slug: string) {
     if (!slug) {
@@ -124,6 +143,7 @@ export function ShopCatalog() {
       ) : (
         <div className="mt-8">
           <ProductGrid products={products} renderCard={(p) => <ShopProductCard key={p.id} product={p} />} />
+          <Pagination page={page} totalPages={totalPages} onPageChange={changePage} label="Product pages" />
         </div>
       )}
     </div>

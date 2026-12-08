@@ -124,10 +124,31 @@ after(async () => {
       ],
     },
   });
-  await prisma.order.deleteMany({ where: { customer: { email: { contains: `stockdec_${suffix}` } } } });
-  await prisma.customer.deleteMany({ where: { email: { contains: `stockdec_${suffix}` } } });
+  // Fixtures are named stockdec_a_<suffix> / stockdec_b_<suffix>, so the shared
+  // part is `_<suffix>@` — matching on `stockdec_<suffix>` never hit anything
+  // and leaked every customer and order this file created.
+  const fixtureEmail = `_${suffix}@`;
+  await prisma.order.deleteMany({ where: { customer: { email: { contains: fixtureEmail } } } });
+  await prisma.customer.deleteMany({ where: { email: { contains: fixtureEmail } } });
   if (productId) {
-    await prisma.product.delete({ where: { id: productId } }).catch(() => undefined);
+    // Some orders in this file are created directly and cannot be matched by
+    // customer email, so their order_items still reference the product
+    // (order_items → products is ON DELETE RESTRICT). Remove those orders by
+    // id; the old `.catch(() => undefined)` only hid the FK failure and leaked
+    // the product on every run.
+    const blocking = await prisma.orderItem.findMany({
+      where: { productId },
+      select: { orderId: true },
+    });
+    const blockingOrderIds = [...new Set(blocking.map((row) => row.orderId))];
+    if (blockingOrderIds.length > 0) {
+      await prisma.orderStatusHistory.deleteMany({
+        where: { orderId: { in: blockingOrderIds } },
+      });
+      // order_items cascade from the order.
+      await prisma.order.deleteMany({ where: { id: { in: blockingOrderIds } } });
+    }
+    await prisma.product.deleteMany({ where: { id: productId } });
   }
   await prisma.$disconnect();
 });
@@ -172,7 +193,7 @@ test("insufficient stock rolls back the whole placement", async () => {
     data: {
       fullName: "Stock B",
       email: `stockdec_b_${suffix}@example.com`,
-      phone: `9${suffix.slice(0, 5)}77`,
+      phone: `8${suffix}`,
       passwordHash: "irrelevant",
     },
   });
@@ -329,7 +350,9 @@ async function setup() {
     data: {
       fullName: "Stock A",
       email: `stockdec_a_${suffix}@example.com`,
-      phone: `9${suffix.slice(0, 5)}66`,
+      // Unique per run: a coarser slice collided with leftover fixtures and
+      // violated customers_phone_key on the next run.
+      phone: `9${suffix}`,
       passwordHash: "irrelevant",
     },
   });

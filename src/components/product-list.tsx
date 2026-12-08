@@ -10,7 +10,10 @@ import { ProductImage } from "./ui/product-image";
 import { ProductGrid } from "./product-grid";
 import { EmptyState } from "./ui/empty-state";
 import { ErrorState } from "./ui/error-state";
+import { Pagination } from "./ui/pagination";
 import { ProductGridSkeleton } from "./ui/skeleton";
+
+const PAGE_SIZE = 24;
 
 function ProductCard({ product }: { product: Product }) {
   return (
@@ -86,49 +89,65 @@ export function ProductList() {
   const categoryParam = searchParams.get("category");
   const qParam = searchParams.get("q");
 
-  const [products, setProducts] = useState<Product[]>([]);
-  const [total, setTotal] = useState(0);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState(qParam ?? "");
   const [activeCategory, setActiveCategory] = useState(
     categoryParam ?? "all"
   );
+  const [reloadKey, setReloadKey] = useState(0);
+
+  // Page is paired with the filter it belongs to, so changing search or
+  // category returns to page 1 during render instead of via an effect.
+  const filterKey = `${activeCategory}\u0000${search}`;
+  const [pagination, setPagination] = useState({ key: filterKey, page: 1 });
+  const page = pagination.key === filterKey ? pagination.page : 1;
+
+  // The response is stored together with the request it answers, so "loading"
+  // is derived during render instead of being set synchronously in an effect.
+  type CatalogResult = {
+    key: string;
+    products: Product[];
+    total: number;
+    totalPages: number;
+  };
+  const requestKey = `${filterKey}\u0000${page}\u0000${reloadKey}`;
+  const [result, setResult] = useState<CatalogResult | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const products = result?.products ?? [];
+  const total = result?.total ?? 0;
+  const totalPages = result?.totalPages ?? 1;
+  const loading = result === null || result.key !== requestKey;
 
   useEffect(() => {
-    (async () => {
-      setLoading(true);
-      setError(null);
-      try {
-        const data = await productApi.list({
-          q: search || undefined,
-          category: activeCategory === "all" ? undefined : activeCategory,
-        });
-        setProducts(data.products);
-        setTotal(data.total);
-      } catch {
-        setError("Unable to load products. Please try again.");
-      } finally {
-        setLoading(false);
-      }
-    })();
-  }, [activeCategory, search]);
-
-  function handleSearchSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    setLoading(true);
-    setError(null);
+    let active = true;
     productApi
       .list({
         q: search || undefined,
         category: activeCategory === "all" ? undefined : activeCategory,
+        page,
+        pageSize: PAGE_SIZE,
       })
       .then((data) => {
-        setProducts(data.products);
-        setTotal(data.total);
+        if (!active) return;
+        setResult({
+          key: requestKey,
+          products: data.products,
+          total: data.total,
+          totalPages: data.totalPages,
+        });
+        setError(null);
       })
-      .catch(() => setError("Unable to load products. Please try again."))
-      .finally(() => setLoading(false));
+      .catch(() => {
+        if (active) setError("Unable to load products. Please try again.");
+      });
+    return () => {
+      active = false;
+    };
+  }, [activeCategory, search, page, reloadKey, requestKey]);
+
+  function handleSearchSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setReloadKey((key) => key + 1);
   }
 
   function clearFilters() {
@@ -137,19 +156,14 @@ export function ProductList() {
   }
 
   function retry() {
-    setLoading(true);
-    setError(null);
-    productApi
-      .list({
-        q: search || undefined,
-        category: activeCategory === "all" ? undefined : activeCategory,
-      })
-      .then((data) => {
-        setProducts(data.products);
-        setTotal(data.total);
-      })
-      .catch(() => setError("Unable to load products. Please try again."))
-      .finally(() => setLoading(false));
+    setReloadKey((key) => key + 1);
+  }
+
+  function changePage(nextPage: number) {
+    setPagination({ key: filterKey, page: nextPage });
+    if (typeof window !== "undefined") {
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
   }
 
   const hasFilter = activeCategory !== "all" || search.trim() !== "";
@@ -243,6 +257,7 @@ export function ProductList() {
             products={products}
             renderCard={(p) => <ProductCard key={p.id} product={p} />}
           />
+          <Pagination page={page} totalPages={totalPages} onPageChange={changePage} label="Product pages" />
         </div>
       )}
     </div>

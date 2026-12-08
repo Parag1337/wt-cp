@@ -14,6 +14,10 @@ export type ProductListResponse = {
   success: boolean;
   products: Product[];
   total: number;
+  /** Current page (1-based) and page size as resolved by the server. */
+  page: number;
+  pageSize: number;
+  totalPages: number;
   categories: string[];
 };
 
@@ -53,10 +57,14 @@ export const productApi = {
   list(params?: {
     q?: string;
     category?: string;
+    page?: number;
+    pageSize?: number;
   }): Promise<ProductListResponse> {
     const search = new URLSearchParams();
     if (params?.q) search.set("q", params.q);
     if (params?.category) search.set("category", params.category);
+    if (params?.page && params.page > 1) search.set("page", String(params.page));
+    if (params?.pageSize) search.set("pageSize", String(params.pageSize));
     const query = search.toString();
     return fetch(`/api/products${query ? `?${query}` : ""}`, {
       credentials: "include",

@@ -19,6 +19,10 @@ let productId = 0;
 let adminId = 0;
 const baseStock = 5;
 
+// Every product this file creates, so teardown cannot miss one. Tracking only
+// the latest id leaked the first fixture whenever a later test reassigned it.
+const createdIds: number[] = [];
+
 async function admin() {
   const admin = await prisma.customer.findFirst({
     where: { role: "ADMIN" },
@@ -29,9 +33,9 @@ async function admin() {
 }
 
 after(async () => {
-  if (productId) {
-    await prisma.stockAdjustment.deleteMany({ where: { productId } });
-    await prisma.product.delete({ where: { id: productId } });
+  if (createdIds.length > 0) {
+    await prisma.stockAdjustment.deleteMany({ where: { productId: { in: createdIds } } });
+    await prisma.product.deleteMany({ where: { id: { in: createdIds } } });
   }
   await prisma.$disconnect();
 });
@@ -48,6 +52,7 @@ test("concurrent delta adjustments apply every unit and keep the audit chain con
     },
   });
   productId = product.id;
+  createdIds.push(product.id);
   await admin();
 
   const calls = [-1, -1, -1, -1, +2, +2, +2] as const; // net +2 -> 5-4+6 = 7
@@ -102,6 +107,7 @@ test("concurrent negative deltas cannot oversell below zero", async () => {
     },
   });
   productId = product.id;
+  createdIds.push(product.id);
   await admin();
 
   const results = await Promise.allSettled(

@@ -27,18 +27,22 @@ type CartBody = {
   };
 };
 
-type ProductBody = { products?: { id: number; price: string | null; available: boolean }[] };
-
 const suffix = String(Date.now()).slice(-9);
 const emails = [`agent3a_${suffix}@example.com`, `agent3b_${suffix}@example.com`];
 const phones = [`9${suffix}`, `8${suffix}`];
 const productName = `Agent3 Test Product ${suffix}`;
 
+// Checkout tests run against a product this file creates, so they never depend
+// on which rows happen to sit on the first page of the shared development
+// catalog (or on any particular seed product id).
+const FIXTURE_PRICE = 250;
+const FIXTURE_STOCK = 40;
+
 let server: ReturnType<typeof app.listen> | null = null;
 let baseUrl = "";
 let cookie = "";
 let otherCookie = "";
-let product1StockBefore = 0;
+let fixtureProductId = 0;
 let codOrderId = 0;
 let testProductId = 0;
 
@@ -77,7 +81,7 @@ const validAddress = {
   pincode: "444303",
 };
 
-async function addProduct(productId = 1, quantity = 1): Promise<ApiResult> {
+async function addProduct(productId: number, quantity = 1): Promise<ApiResult> {
   return api("/api/cart/items", {
     method: "POST",
     cookie,
@@ -92,13 +96,19 @@ before(async () => {
   const address = httpServer.address() as AddressInfo;
   baseUrl = `http://127.0.0.1:${address.port}`;
 
-  // Checkout consumes stock per "Stock on order" — remember the pre-test value
-  // so teardown restores exactly what this file consumed on product 1.
-  const product1 = await prisma.product.findUniqueOrThrow({
-    where: { id: 1 },
-    select: { stockQuantity: true },
+  // Deterministic fixture for the cart/checkout tests: a known price and a
+  // stock level large enough for every placement in this file.
+  const fixture = await prisma.product.create({
+    data: {
+      name: `Agent3 Checkout Fixture ${suffix}`,
+      category: "Agricultural Products",
+      description: "Deterministic fixture product for the order-flow suite.",
+      price: FIXTURE_PRICE,
+      available: true,
+      stockQuantity: FIXTURE_STOCK,
+    },
   });
-  product1StockBefore = product1.stockQuantity;
+  fixtureProductId = fixture.id;
 
   const first = await api("/api/auth/register", {
     method: "POST",
@@ -129,10 +139,17 @@ after(async () => {
   if (testProductId) {
     await prisma.product.deleteMany({ where: { id: testProductId } });
   }
+  // Deleting the customers cascades to their orders and order items, which is
+  // what makes the fixture product deletable (order items reference products).
   await prisma.customer.deleteMany({ where: { email: { in: emails } } });
-  // Stock on order: give back whatever this file's COD/UPI placements consumed.
-  if (product1StockBefore > 0) {
-    await prisma.product.update({ where: { id: 1 }, data: { stockQuantity: product1StockBefore } });
+  if (fixtureProductId) {
+    // Put the stock back first: if the delete below ever fails, the database is
+    // still left in a consistent state rather than short by the test's orders.
+    await prisma.product.update({
+      where: { id: fixtureProductId },
+      data: { stockQuantity: FIXTURE_STOCK },
+    });
+    await prisma.product.delete({ where: { id: fixtureProductId } });
   }
   const httpServer = server;
   if (httpServer) {
@@ -159,18 +176,20 @@ test("empty cart checkout is rejected and keeps the customer signed in", async (
 });
 
 test("cart quantities are validated and totals are computed server-side", async () => {
-  const catalog = await api("/api/products");
-  const product = (catalog.data as ProductBody).products?.find((p) => p.id === 1);
-  assert.ok(product, "seed product 1 should exist");
-  const unitPrice = parseFloat(product.price ?? "0");
-  assert.ok(unitPrice > 0);
+  // Compare against the price the API reports for the fixture, so a change to
+  // server-side pricing can never silently pass this test.
+  const detail = await api(`/api/products/${fixtureProductId}`);
+  const product = (detail.data as { product?: { price: string | null } }).product;
+  assert.ok(product?.price, "fixture product must expose a price");
+  const unitPrice = parseFloat(product.price);
+  assert.equal(unitPrice, FIXTURE_PRICE);
 
   for (const quantity of [0, 100, -1]) {
-    const invalid = await addProduct(1, quantity);
+    const invalid = await addProduct(fixtureProductId, quantity);
     assert.equal(invalid.status, 400, `quantity ${quantity} should be rejected`);
   }
 
-  const added = await addProduct(1, 2);
+  const added = await addProduct(fixtureProductId, 2);
   assert.equal(added.status, 201);
   const cart = (added.data as CartBody).cart;
   assert.ok(cart);
@@ -192,12 +211,12 @@ test("cart quantities are validated and totals are computed server-side", async 
 });
 
 test("a COD order uses server prices, stays unpaid and clears the cart", async () => {
-  const catalog = await api("/api/products");
-  const product = (catalog.data as ProductBody).products?.find((p) => p.id === 1);
+  const catalogEntry = await api(`/api/products/${fixtureProductId}`);
+  const product = (catalogEntry.data as { product?: { price: string | null } }).product;
   assert.ok(product?.price);
   const expectedTotal = (parseFloat(product.price) * 2).toFixed(2);
 
-  assert.equal((await addProduct(1, 2)).status, 201);
+  assert.equal((await addProduct(fixtureProductId, 2)).status, 201);
 
   const result = await api("/api/orders", {
     method: "POST",
@@ -237,7 +256,7 @@ test("orders are scoped to their owner", async () => {
 });
 
 test("UPI references must be 12 digits and keep the order payment-pending", async () => {
-  assert.equal((await addProduct(1, 1)).status, 201);
+  assert.equal((await addProduct(fixtureProductId, 1)).status, 201);
 
   const bad = await api("/api/orders", {
     method: "POST",
@@ -345,7 +364,7 @@ test("archived products cannot be ordered at checkout", async () => {
 });
 
 test("duplicate submissions never create two orders", async () => {
-  assert.equal((await addProduct(1, 1)).status, 201);
+  assert.equal((await addProduct(fixtureProductId, 1)).status, 201);
 
   const before = await prisma.order.count({
     where: { customer: { email: emails[0] } },

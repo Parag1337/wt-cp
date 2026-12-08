@@ -11,6 +11,10 @@ export const getProducts = asyncHandler(async (req: Request, res: Response) => {
     q: typeof req.query.q === "string" ? req.query.q : undefined,
     category:
       typeof req.query.category === "string" ? req.query.category : undefined,
+    // Passed through raw so zod can coerce strings and reject malformed values
+    // (e.g. ?page=abc) with a 400 instead of silently serving page 1.
+    page: typeof req.query.page === "string" ? req.query.page : undefined,
+    pageSize: typeof req.query.pageSize === "string" ? req.query.pageSize : undefined,
   };
 
   const parsed = searchParamsSchema.safeParse(params);
