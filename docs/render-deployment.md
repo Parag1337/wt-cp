@@ -41,7 +41,7 @@ git push origin main
 Quality gates before pushing (all currently green):
 
 ```bash
-cd backend && npm ci --include=dev && npm run build && npm test   # 89/89
+cd backend && npm ci --include=dev && npm run build && npm test   # 95/95
 npm ci --include=dev && npm run build && npm test               # 25/25 (repo root)
 cd backend && npx prisma validate && npx prisma migrate status
 ```
@@ -68,6 +68,18 @@ Check before pushing:
 1. Create an **Aiven for MySQL** service (hobby plan is fine to start) in the region closest
    to your Render region.
 2. In the Aiven console, create a database named `jay_hari_krushi`.
+
+   > A new Aiven service ships with a database called **`defaultdb`**, and its service URI
+   > ends in `/defaultdb`. Nothing in the app cares what the database is called, but the
+   > name must be the **same everywhere**: `DB_NAME` and the path of `DATABASE_URL`.
+   > Creating a dedicated `jay_hari_krushi` database is recommended (it keeps the app's
+   > tables out of the provider default); if you keep `defaultdb`, set
+   > `DB_NAME=defaultdb` as well. A mismatch makes the API refuse to start — see §4.
+   >
+   > Confirm the database really exists before deploying
+   > (`SHOW DATABASES;` in the Aiven console → Query editor). Pointing at a name that was
+   > never created fails the pre-deploy migration with `Unknown database`.
+
 3. Create a dedicated service user (do **not** use `avnadmin` for the app) and grant it on
    that schema so migrations can run:
    `SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX, REFERENCES, DROP`.
@@ -97,16 +109,54 @@ The configuration is environment-aware — no code change needed between local a
 | `localhost` / `127.0.0.1` in development | off (plain TCP) | n/a |
 | `DB_SSL=true` / `DB_SSL=false` | forced | yes when on |
 
-The runtime reads the CA from `DB_SSL_CA_PATH`, else `aiven-ca.pem` in the working
-directory (`backend/` on Render). If TLS is required and no CA is found, **startup fails
-with a clear error** rather than connecting unverified. Certificate verification is never
-disabled.
+The runtime and the Prisma CLI resolve the CA through one module,
+`backend/src/config/database-tls.ts`: `DB_SSL_CA_PATH` first (absolute, or relative to the
+working directory), then `aiven-ca.pem` next to the backend — an absolute path derived from
+the module location, so it does not matter which directory you run from. If TLS is required
+and no CA is found, **startup fails with a clear error** rather than connecting unverified.
+Certificate verification is never disabled.
+
+The Prisma CLI does not use the runtime driver. Its schema engine is a Rust binary that
+verifies against OpenSSL's default trust store and accepts **no** CA file — not in the
+connection string (`sslaccept=strict` only turns verification on) and not in
+`prisma.config.ts`. Trust therefore has to be injected with `SSL_CERT_FILE`, which
+`prisma.config.ts` points at a temp bundle of the system roots plus the database CA before
+the engine starts. Without that bridge, `migrate status` against Aiven fails with
+`P1011 … self-signed certificate in certificate chain` while
+`openssl s_client -CAfile aiven-ca.pem` happily prints `Verify return code: 0 (ok)`.
+Windows engine builds use Schannel and ignore `SSL_CERT_FILE`; there the CA has to be
+installed in the OS certificate store.
 
 `prisma migrate deploy` uses `DATABASE_URL`, so that URL must carry TLS parameters too:
 
 ```text
-mysql://USER:PASSWORD@HOST:PORT/jay_hari_krushi?sslaccept=strict
+mysql://USER:PASSWORD@HOST:PORT/jay_hari_krushi?connection_limit=5&sslaccept=strict
 ```
+
+A provider prints its URI with `?ssl-mode=REQUIRED` (MySQL Connector/J syntax). Prisma's
+MySQL connector does not understand that parameter and ignores unknown parameters
+silently, so `backend/src/config/database-url.ts` rewrites it to `sslaccept=strict` before
+Prisma sees it. Certificate verification is never downgraded.
+
+### Mismatch guard
+
+The API runtime connects with `DB_HOST`/`DB_PORT`/`DB_USER`/`DB_PASSWORD`/`DB_NAME`; the
+Prisma CLI connects with `DATABASE_URL`. If those describe different databases, migrations
+land somewhere the app never reads — a green deploy with missing tables.
+
+Both paths now call the same guard (`assertDatabaseConfigConsistent`): `src/server.ts` at
+API startup and `prisma.config.ts` for every `prisma` command, including the
+`preDeployCommand`. On a mismatch the process exits with the exact differing fields:
+
+```text
+Database configuration is inconsistent: the API runtime and the Prisma CLI would target different databases.
+
+  - DATABASE_URL database is "defaultdb" but DB_NAME is "jay_hari_krushi"
+
+```
+
+Only fields whose `DB_*` variable is set are compared, so a deployment that supplies
+nothing but `DATABASE_URL` still works. Passwords are compared but never printed.
 
 ---
 
@@ -144,6 +194,54 @@ mysql://USER:PASSWORD@HOST:PORT/jay_hari_krushi?sslaccept=strict
 
 `STORAGE_PROVIDER` is read by `backend/src/config/env.ts` but no storage backend is
 implemented for it — leave it unset (local disk is the only provider).
+
+### Local development vs production (copy-paste)
+
+Local — `backend/.env`, everything on `localhost`, no TLS:
+
+```dotenv
+NODE_ENV=development
+DB_HOST=localhost
+DB_PORT=3306
+DB_USER=root
+DB_PASSWORD=your-local-password
+DB_NAME=jay_hari_krushi
+# Prisma CLI (migrate/status/studio). Same database as DB_* above.
+DATABASE_URL=mysql://root:your-local-password@localhost:3306/jay_hari_krushi?connection_limit=5
+```
+
+The `DB_*` values are the single source of truth: when `DATABASE_URL` is absent the CLI
+derives its URL from them, and `npx prisma migrate dev|status|studio` from `backend/`
+therefore always targets the local database.
+
+Production — set these on the `jhk-api` service (never in git, never in `.env`):
+
+```dotenv
+NODE_ENV=production
+DB_HOST=mysql-xxxxxxxx.aivencloud.com
+DB_PORT=25372
+DB_USER=jhk_app
+DB_PASSWORD=…
+DB_NAME=jay_hari_krushi
+# SAME host/port/user/password/database as DB_* — only the format differs.
+DATABASE_URL=mysql://jhk_app:PASSWORD@mysql-xxxxxxxx.aivencloud.com:25372/jay_hari_krushi?connection_limit=5&sslaccept=strict
+```
+
+Keep a gitignored copy of exactly these production values in `backend/.env.aiven` and paste
+the same keys into the Render dashboard; `backend/.env` stays pointed at localhost so
+development and the test suite never touch Aiven. `.env.aiven` is ignored by `git`
+(`.env*`) and is not read by the app or the Prisma CLI.
+
+Quick check against Aiven from a machine with network access (read-only — applies nothing):
+
+```bash
+cd backend
+npx prisma migrate status          # prints the datasource it resolved
+npx prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --script
+```
+
+An empty diff means Aiven's structure already matches `schema.prisma`; do **not** run
+`migrate deploy` before that is established.
 
 ### `jhk-web` (frontend)
 

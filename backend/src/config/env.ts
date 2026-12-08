@@ -1,5 +1,10 @@
 import "dotenv/config";
 import path from "node:path";
+import {
+  readDatabaseParts,
+  resolveDatabaseUrl,
+  resolveDbSsl,
+} from "./database-url.js";
 
 function required(key: string): string {
   const value = process.env[key];
@@ -22,35 +27,22 @@ function numeric(key: string, fallback: number): number {
 }
 
 const nodeEnv = process.env.NODE_ENV ?? "development";
-const dbHost = process.env.DB_HOST ?? "localhost";
-
-/** Databases that are reachable without TLS in local development. */
-const isLocalDbHost = ["localhost", "127.0.0.1", "::1"].includes(dbHost);
-
-/**
- * TLS decision for the database connection:
- *  - `DB_SSL=true|false` is always honoured (explicit operator choice);
- *  - otherwise TLS is required in production and for any non-local host,
- *    while localhost keeps working on plain TCP without certificates.
- * Certificate verification itself is never disabled (see config/prisma.ts).
- */
-function resolveDbSsl(): boolean {
-  const explicit = process.env.DB_SSL?.trim().toLowerCase();
-  if (explicit === "true") return true;
-  if (explicit === "false") return false;
-  return nodeEnv === "production" || !isLocalDbHost;
-}
+// Which database, and whether TLS is required, is shared with the Prisma CLI
+// (see config/database-url.ts) so both always describe the same target.
+const db = readDatabaseParts(process.env);
+const dbSsl = resolveDbSsl(process.env);
 
 export const env = {
   nodeEnv,
   port: numeric("PORT", 5000),
   database: {
-    host: dbHost,
-    port: numeric("DB_PORT", 3306),
+    host: db.host,
+    port: db.port,
     user: required("DB_USER"),
-    password: process.env.DB_PASSWORD ?? "",
-    name: process.env.DB_NAME ?? "jay_hari_krushi",
-    ssl: resolveDbSsl(),
+    password: db.password,
+    name: db.name,
+    // Certificate verification itself is never disabled (see config/prisma.ts).
+    ssl: dbSsl,
     sslCaPath: process.env.DB_SSL_CA_PATH?.trim() || null,
   },
   jwt: {
@@ -91,17 +83,9 @@ export const env = {
   },
 };
 
-// Prefer an explicitly provided DATABASE_URL (used by the Prisma CLI). Fall back
-// to assembling one from the DB_* variables so local MySQL development works
-// with a single source of truth. The generated URL mirrors the runtime TLS
-// decision: `sslaccept=strict` for production/remote hosts (Prisma refuses to
-// connect without verified TLS), plain TCP for a local database.
-export const databaseUrl = (() => {
-  const explicit = process.env.DATABASE_URL?.trim();
-  if (explicit) return explicit;
-
-  const ssl = env.database.ssl ? "&sslaccept=strict" : "";
-  return `mysql://${encodeURIComponent(env.database.user)}:${encodeURIComponent(
-    env.database.password
-  )}@${env.database.host}:${env.database.port}/${env.database.name}?connection_limit=5${ssl}`;
-})();
+// Connection string for the Prisma CLI. DATABASE_URL wins when provided (and is
+// normalised to a form Prisma understands); otherwise it is assembled from the
+// DB_* variables so a local checkout needs only one source of truth. The
+// generated URL mirrors the runtime TLS decision: `sslaccept=strict` for
+// production/remote hosts, plain TCP for a local database.
+export const databaseUrl = resolveDatabaseUrl(process.env);

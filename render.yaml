@@ -38,22 +38,32 @@ services:
       - key: CLIENT_ORIGIN
         value: https://jhk-web.onrender.com
       # --- Database (fill in from your MySQL provider) ---
-      # Runtime connection (backend/src/config/env.ts builds the adapter from these).
-      # TLS is automatic: on for NODE_ENV=production and for any non-localhost host.
-      # Set DB_SSL=true|false only to override, and DB_SSL_CA_PATH if the CA is not
-      # at backend/aiven-ca.pem.
+      # ALL SIX OF THESE MUST DESCRIBE THE SAME DATABASE. The API runtime
+      # connects with DB_*; the Prisma CLI (`prisma migrate deploy`, which runs
+      # as preDeployCommand) connects with DATABASE_URL. Startup and migrations
+      # fail fast with a list of the differing fields if they disagree, so a
+      # migration can never be applied to a database the app does not read.
+      # TLS is automatic: on for NODE_ENV=production and for any non-localhost
+      # host. Set DB_SSL=true|false only to override, and DB_SSL_CA_PATH if the
+      # CA is not at backend/aiven-ca.pem. Certificate verification is never
+      # disabled.
       - key: DB_HOST
         sync: false
+      # Same value as DATABASE_URL's host.
       - key: DB_PORT
         sync: false
       - key: DB_USER
         sync: false
       - key: DB_PASSWORD
         sync: false
+      # Must be the database Aiven created for this app (e.g. jay_hari_krushi),
+      # not the provider's `defaultdb`.
       - key: DB_NAME
         sync: false
-      # Prisma CLI connection, used by `prisma migrate deploy`.
-      # For a TLS provider: mysql://user:pass@host:port/db?sslaccept=strict
+      # Prisma CLI connection used by `prisma migrate deploy`.
+      # Use: mysql://USER:PASSWORD@HOST:PORT/DB_NAME?connection_limit=5&sslaccept=strict
+      # A provider-supplied `?ssl-mode=REQUIRED` is accepted and rewritten to
+      # sslaccept=strict; any other TLS parameter is not a Prisma option.
       - key: DATABASE_URL
         sync: false
       # --- Product image storage ---

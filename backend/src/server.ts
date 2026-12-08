@@ -1,7 +1,13 @@
 import { app } from "./app.js";
+import { assertDatabaseConfigConsistent } from "./config/database-url.js";
 import { env } from "./config/env.js";
 import { prisma } from "./config/prisma.js";
 import { reconcilePendingRazorpayOrders } from "./services/webhook.service.js";
+
+// Fail fast when DATABASE_URL (Prisma CLI) and the DB_* variables (this runtime)
+// point at different databases: migrations would land somewhere the API never
+// reads. See config/database-url.ts.
+assertDatabaseConfigConsistent(process.env);
 
 const server = app.listen(env.port, "0.0.0.0", () => {
   console.log(`[server] API listening on http://0.0.0.0:${env.port}`);

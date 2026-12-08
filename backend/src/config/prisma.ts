@@ -1,45 +1,16 @@
 import fs from "node:fs";
-import path from "node:path";
 import { PrismaClient } from "../generated/client/client.js";
 import { PrismaMariaDb } from "@prisma/adapter-mariadb";
 import { env } from "./env.js";
+import { requireDatabaseCa } from "./database-tls.js";
 
-/**
- * Resolves the CA certificate used to verify the database server.
- * Certificate verification is never disabled: if TLS is required and no CA can
- * be found, startup fails loudly instead of silently connecting unverified.
- */
-function resolveTlsCa(): string {
-  const configured = env.database.sslCaPath;
-  const candidates = new Set<string>();
-
-  if (configured) {
-    candidates.add(
-      path.isAbsolute(configured) ? configured : path.resolve(process.cwd(), configured)
-    );
-  }
-
-  // cwd is backend/ when the API is started from its own directory (local dev
-  // and Render's backend service).
-  candidates.add(path.resolve(process.cwd(), "aiven-ca.pem"));
-  // cwd is the repository root (e.g. `npm --prefix backend start`).
-  candidates.add(path.resolve(process.cwd(), "backend", "aiven-ca.pem"));
-
-  for (const candidate of candidates) {
-    if (fs.existsSync(candidate)) {
-      return candidate;
-    }
-  }
-
-  throw new Error(
-    `Database TLS is enabled but no CA certificate was found. Checked: ${Array.from(
-      candidates
-    ).join(", ")}. Set DB_SSL_CA_PATH to a valid file path or add aiven-ca.pem to the backend directory.`
-  );
-}
-
+// Resolution lives in database-tls.ts so the runtime and the Prisma CLI always
+// trust the same certificate. Verification is never disabled: when TLS is
+// required and no CA can be found, startup fails loudly instead of connecting
+// unverified. The path is absolute and derived from the module location, so it
+// does not depend on the current working directory.
 const ssl = env.database.ssl
-  ? { ca: fs.readFileSync(resolveTlsCa(), "utf8"), rejectUnauthorized: true }
+  ? { ca: fs.readFileSync(requireDatabaseCa(process.env).path, "utf8"), rejectUnauthorized: true }
   : undefined;
 
 const adapter = new PrismaMariaDb(
